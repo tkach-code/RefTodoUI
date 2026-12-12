@@ -1,0 +1,156 @@
+openapi: 3.1.0
+info:
+  title: Todo BFF
+  version: 1.0.0
+  summary: Backend for frontend used by every Frontend App.
+  description: |
+    The BFF serves two groups of endpoints (ADR-0001):
+
+    - **`/api/v1/*`**: the Todo API contract, relayed to the Kong gateway exactly as
+      `../openapi.yaml` defines it. Request bodies, statuses, response bodies and the
+      contract headers (`X-Backend`, `X-Request-Id`, `Location`, `Retry-After`, `RateLimit-*`,
+      `Allow`) pass through unchanged. The BFF adds the API key, so browsers send none.
+      Those paths are not repeated here: `../openapi.yaml` is their contract.
+    - **`/bff/*`**: endpoints the BFF adds, described below.
+
+    Errors the BFF produces itself use the contract's Problem Details shapes and type URIs:
+    502 `service-unavailable` when the gateway can't be reached or times out, 404 `not-found`
+    for unknown routes, 405 `method-not-allowed` on `/bff/*`, 500 `internal`.
+    Every response carries `X-Request-Id` (the incoming one, or a new UUID).
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: http://localhost:3000
+    description: BFF (no API key needed)
+
+tags:
+  - name: Views
+  - name: Operations
+
+paths:
+  /bff/todos:
+    get:
+      tags: [Views]
+      operationId: getTodoItemView
+      summary: One page of a Notebook view, with counts
+      description: |
+        Reads every todo item from the gateway (`pageSize=100`, at most 4 calls at once, duplicates
+        removed by `id`), then:
+
+        1. **View filter**, against `today`: `all` = every item; `today` = incomplete and due on
+           `today`; `upcoming` = incomplete and due after `today`; `completed` = completed.
+        2. **`counts`** of the view.
+        3. **`show` subfilter**: `todo` = incomplete, `finished` = completed.
+        4. **Sort**: incomplete before completed. Incomplete: `dueDate` ascending (no date last),
+           then priority high → medium → low, then `id` ascending. Completed: `dueDate` ascending
+           (no date last), then `id` ascending.
+        5. **Page** slice. A page past the end returns an empty `items` array.
+
+        If any gateway call fails, its status, body and contract headers are returned unchanged
+        (for example 401, 429 with `Retry-After`, 503).
+        There is no cache; every request reads fresh data (ADR-0002).
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [all, today, upcoming, completed], default: all }
+        - name: show
+          in: query
+          description: Subfilter. The UI offers it in the `all` view; the BFF accepts it in every view.
+          schema: { type: string, enum: [all, todo, finished], default: all }
+        - name: today
+          in: query
+          required: true
+          description: The caller's local calendar date. The BFF cannot know the browser's time zone.
+          schema: { type: string, format: date }
+          example: "2026-12-11"
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: X-Request-Id
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of the view.
+          headers:
+            X-Backend:
+              description: The distinct backends that answered the gateway calls, in order of first answer, separated by `, ` (e.g. `go, rust`).
+              schema: { type: string }
+            X-Request-Id:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodoItemViewPage" }
+        "400":
+          description: |
+            Invalid query. All failing parameters are reported together, keys sorted. Messages:
+            `view`: `must be one of: all, today, upcoming, completed` ·
+            `show`: `must be one of: all, todo, finished` ·
+            `today`: `is required` / `must be a valid date in YYYY-MM-DD format` ·
+            `page`: `must be an integer greater than or equal to 1` ·
+            `pageSize`: `must be an integer between 1 and 100`.
+          content:
+            application/problem+json:
+              schema: { $ref: "../openapi.yaml#/components/schemas/ValidationProblemDetails" }
+              example:
+                type: https://todo.example/problems/bad-request
+                title: Bad Request
+                status: 400
+                detail: The request is malformed.
+                instance: /bff/todos
+                errors:
+                  today: [is required]
+                  view: ["must be one of: all, today, upcoming, completed"]
+        "401": { description: Relayed from the gateway. }
+        "429": { description: Relayed from the gateway, with `Retry-After`. }
+        "502":
+          description: The gateway can't be reached, timed out, or returned an unreadable page.
+          content:
+            application/problem+json:
+              schema: { $ref: "../openapi.yaml#/components/schemas/ProblemDetails" }
+        "503": { description: Relayed from the gateway. }
+
+  /bff/health:
+    get:
+      tags: [Operations]
+      operationId: getBffHealth
+      summary: The BFF process is up
+      description: Does not call the gateway.
+      responses:
+        "200":
+          description: Up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+
+components:
+  schemas:
+    TodoItemViewPage:
+      type: object
+      required: [items, page, pageSize, totalItems, totalPages, counts]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "../openapi.yaml#/components/schemas/TodoItem" }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        totalItems: { type: integer, minimum: 0, description: Items in the view after the `show` subfilter. }
+        totalPages: { type: integer, minimum: 0, description: "ceil(totalItems / pageSize); 0 when empty." }
+        counts:
+          type: object
+          description: The view before the `show` subfilter, across all pages. Feeds "1 of 4 complete".
+          required: [total, completed]
+          additionalProperties: false
+          properties:
+            total: { type: integer, minimum: 0 }
+            completed: { type: integer, minimum: 0 }

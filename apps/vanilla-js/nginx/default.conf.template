@@ -1,0 +1,24 @@
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    add_header Cache-Control "no-cache" always;
+    add_header Content-Security-Policy "default-src 'self'; connect-src ${TODO_BFF_URL}; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    location = /config.js {
+        default_type text/javascript;
+        return 200 'window.__CONFIG__ = { "TODO_BFF_URL": "${TODO_BFF_URL}" };';
+    }
+
+    location ~ \.[A-Za-z0-9]+$ {
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+}

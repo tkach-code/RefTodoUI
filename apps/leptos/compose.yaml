@@ -1,0 +1,9 @@
+services:
+  leptos:
+    build: .
+    image: todo-leptos
+    ports:
+      - "8082:8080"
+    environment:
+      TODO_BFF_URL: http://localhost:${BFF_PORT:-3000}
+    restart: unless-stopped

@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A calm personal todo notebook, built in plain JavaScript.">
+  <title>todo.</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+
+  <script src="/config.js"></script>
+  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="announcer" class="visually-hidden" role="status" aria-live="polite"></div>
+
+  <template id="tpl-welcome">
+    <main class="page page--welcome">
+      <article class="sheet welcome">
+        <header class="welcome__header">
+          <h1 class="welcome__title" tabindex="-1">todo<span class="mark__dot">.</span></h1>
+          <p class="welcome__tagline">One step at a time.</p>
+        </header>
+        <div class="welcome__text">
+          <p>A calm personal notebook for the things you intend to do: write them down, give them a date and a priority, and tick them off.</p>
+          <p>This version is written in <strong>plain JavaScript</strong>, with native ES modules running straight in the browser.
+            It uses no framework, no build step and no runtime libraries, just the DOM, <code>fetch</code> and the History API,
+            organised as Model–View–Controller.</p>
+        </div>
+        <a class="button button--primary welcome__action" href="/notebook">Open my notebook</a>
+      </article>
+    </main>
+  </template>
+
+  <template id="tpl-notebook">
+    <div class="notebook">
+      <header class="notebook__header">
+        <a class="brand" href="/">todo<span class="mark__dot">.</span><span class="visually-hidden"> — back to the start</span></a>
+        <p class="notebook__tagline">A little better every day.</p>
+        <a class="button button--primary notebook__new" data-part="new-link" href="/notebook/items/new">
+          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+          New todo item
+        </a>
+      </header>
+      <nav class="notebook__nav" aria-label="Views" data-part="nav">
+        <ul>
+          <li><a href="/notebook">All</a></li>
+          <li><a href="/notebook/today">Today</a></li>
+          <li><a href="/notebook/upcoming">Upcoming</a></li>
+          <li><a href="/notebook/completed">Completed</a></li>
+        </ul>
+      </nav>
+      <main class="notebook__main">
+        <section class="notebook__list" data-part="list-pane" aria-labelledby="list-title"></section>
+        <section class="notebook__editor" data-part="editor-pane" aria-label="Todo item editor">
+          <p class="editor-prompt" data-part="editor-prompt">Choose a todo item, or add a new one.</p>
+        </section>
+      </main>
+      <footer class="notebook__footer">
+        <p data-part="served-by" hidden></p>
+      </footer>
+      <dialog class="dialog" data-part="unsaved-dialog" aria-labelledby="unsaved-title" aria-describedby="unsaved-text">
+        <form method="dialog">
+          <h2 class="dialog__title" id="unsaved-title">Save your changes?</h2>
+          <p id="unsaved-text">This todo item has changes that are not saved yet.</p>
+          <div class="dialog__actions">
+            <button class="button" value="stay" data-part="stay">Stay</button>
+            <button class="button" value="discard" data-part="discard">Discard</button>
+            <button class="button button--primary" value="save" data-part="save">Save</button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+  </template>
+
+  <template id="tpl-editor">
+    <article class="editor">
+      <header class="editor__header">
+        <h2 class="editor__kicker" data-part="heading" tabindex="-1"><span data-part="kicker"></span><span class="editor__id" data-part="short-id" aria-hidden="true"></span><span class="visually-hidden" data-part="full-id"></span></h2>
+        <span class="stamp" data-part="stamp"><span data-part="stamp-text"></span> <span class="stamp__ja" lang="ja" aria-hidden="true" data-part="stamp-ja"></span></span>
+        <a class="editor__close" data-part="close" href="/notebook">
+          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+          <span class="visually-hidden">Close the editor</span>
+        </a>
+      </header>
+
+      <div class="editor__loading" data-part="loading" aria-busy="true">
+        <span></span><span></span><span></span>
+        <span class="visually-hidden">Loading the todo item…</span>
+      </div>
+
+      <div class="notice notice--error" data-part="load-error" role="alert">
+        <p data-part="message"></p>
+        <p class="request-id" data-part="request-id"></p>
+        <button class="button" type="button" data-part="retry">Retry</button>
+        <a class="button" data-part="back" href="/notebook">Back to the notebook</a>
+      </div>
+
+      <form class="editor__form" data-part="form" novalidate>
+        <div class="notice notice--error" data-part="form-error" role="alert" tabindex="-1">
+          <p data-part="message"></p>
+          <ul class="notice__details" data-part="details"></ul>
+          <p class="request-id" data-part="request-id"></p>
+          <div class="notice__actions">
+            <button class="button" type="button" data-part="save-retry">Retry</button>
+            <button class="button" type="button" data-part="save-as-new">Save as new</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="editor-title">Title <span lang="ja" aria-hidden="true">/ 題名</span></label>
+          <input class="field__input field__input--title" id="editor-title" name="title" type="text" autocomplete="off" required aria-describedby="editor-title-error">
+          <p class="field__error" id="editor-title-error" data-error="title"></p>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="editor-description">Description <span lang="ja" aria-hidden="true">/ メモ</span></label>
+          <textarea class="field__input field__input--area" id="editor-description" name="description" rows="4" aria-describedby="editor-description-error"></textarea>
+          <p class="field__error" id="editor-description-error" data-error="description"></p>
+        </div>
+
+        <fieldset class="field" aria-describedby="editor-priority-error">
+          <legend class="field__label">Priority <span lang="ja" aria-hidden="true">/ 優先度</span></legend>
+          <div class="choices">
+            <label class="choice" data-priority="low"><input type="radio" name="priority" value="low"> Low <span lang="ja" aria-hidden="true">/ 低</span></label>
+            <label class="choice" data-priority="medium"><input type="radio" name="priority" value="medium"> Medium <span lang="ja" aria-hidden="true">/ 中</span></label>
+            <label class="choice" data-priority="high"><input type="radio" name="priority" value="high"> High <span lang="ja" aria-hidden="true">/ 高</span></label>
+          </div>
+          <p class="field__error" id="editor-priority-error" data-error="priority"></p>
+        </fieldset>
+
+        <div class="field">
+          <label class="field__label" for="editor-due">Due date <span lang="ja" aria-hidden="true">/ 期限</span></label>
+          <div class="field__row">
+            <input class="field__input field__input--date" id="editor-due" name="dueDate" type="date" aria-describedby="editor-due-error">
+            <button class="button button--quiet" type="button" data-part="clear-date">Clear<span class="visually-hidden"> the due date</span></button>
+          </div>
+          <p class="field__error" id="editor-due-error" data-error="dueDate"></p>
+        </div>
+
+        <label class="check">
+          <input class="row__check" type="checkbox" name="isCompleted"> Mark as completed
+        </label>
+
+        <div class="confirm" data-part="delete-confirm" role="group" aria-labelledby="delete-question">
+          <p class="confirm__question" id="delete-question">Delete this todo item?</p>
+          <div class="confirm__actions">
+            <button class="button button--danger" type="button" data-part="delete-yes">Delete</button>
+            <button class="button" type="button" data-part="delete-no">Keep</button>
+          </div>
+        </div>
+
+        <footer class="editor__footer">
+          <span class="editor__footer-start"><button class="button button--quiet button--danger-text" type="button" data-part="delete">Delete</button></span>
+          <button class="button" type="button" data-part="discard">Discard changes</button>
+          <button class="button button--primary" type="submit" data-part="save">Save</button>
+        </footer>
+      </form>
+    </article>
+  </template>
+
+  <template id="tpl-list">
+    <div class="list">
+      <header class="list__header">
+        <p class="list__month" data-part="month"></p>
+        <h1 class="list__title" id="list-title" tabindex="-1" data-part="title">My notebook</h1>
+        <p class="list__count" data-part="count"></p>
+        <nav class="subfilter" aria-label="Show" data-part="subfilter">
+          <a href="/notebook">All</a><span aria-hidden="true">·</span><a href="/notebook?show=todo">To do</a><span aria-hidden="true">·</span><a href="/notebook?show=finished">Finished</a>
+        </nav>
+      </header>
+
+      <div class="notice notice--error list__notice" data-part="notice" role="alert" tabindex="-1" hidden>
+        <p data-part="message"></p>
+        <p class="request-id" data-part="request-id"></p>
+        <button class="button" type="button" data-part="dismiss">Dismiss</button>
+      </div>
+
+      <div class="list__body" data-part="body" aria-busy="true">
+        <div data-part="loading">
+          <p class="visually-hidden">Loading todo items…</p>
+          <ul class="rows rows--placeholder" aria-hidden="true">
+            <li class="row row--placeholder"><span></span><span></span></li>
+            <li class="row row--placeholder"><span></span><span></span></li>
+            <li class="row row--placeholder"><span></span><span></span></li>
+          </ul>
+        </div>
+        <div class="notice notice--error" data-part="error" role="alert" hidden>
+          <p data-part="message"></p>
+          <p class="request-id" data-part="request-id"></p>
+          <button class="button" type="button" data-part="retry">Retry</button>
+        </div>
+        <div class="empty" data-part="empty" tabindex="-1" hidden>
+          <svg class="empty__sketch" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 56V26M32 40c-8 0-14-6-14-14 8 0 14 6 14 14zM32 34c0-9 6-16 15-16 0 9-6 16-15 16z"/></svg>
+          <p class="empty__message" data-part="message"></p>
+          <a class="button" data-part="action"></a>
+        </div>
+        <ul class="rows" data-part="rows" hidden></ul>
+      </div>
+
+      <a class="list__add" data-part="add" href="/notebook/items/new" hidden>+ Add a todo item…</a>
+
+      <nav class="pagination" aria-label="Pages" data-part="pagination" hidden>
+        <a data-part="previous" rel="prev">‹ Previous</a>
+        <span aria-hidden="true">·</span>
+        <span data-part="position" aria-current="page"></span>
+        <span aria-hidden="true">·</span>
+        <a data-part="next" rel="next">Next ›</a>
+      </nav>
+    </div>
+  </template>
+
+  <template id="tpl-row">
+    <li class="row">
+      <input class="row__check" type="checkbox" data-part="check">
+      <a class="row__main" data-part="link">
+        <span class="row__title" data-part="title"></span>
+        <span class="row__description" data-part="description"></span>
+        <span class="row__meta">
+          <span class="priority" data-part="priority"><span class="priority__dot" aria-hidden="true"></span><span data-part="priority-text"></span><span class="visually-hidden"> priority</span></span>
+          <span class="row__sep" aria-hidden="true">·</span>
+          <span class="due" data-part="due">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="12" rx="1"/><path d="M3.5 8.5h13M7 3v3M13 3v3"/></svg>
+            <span data-part="due-text"></span>
+            <span class="due__label" data-part="due-label"></span>
+          </span>
+        </span>
+      </a>
+      <a class="row__edit" data-part="edit" tabindex="-1" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 20 20"><path d="M13.5 3.5l3 3L7 16H4v-3z"/></svg>
+      </a>
+    </li>
+  </template>
+
+  <template id="tpl-not-found">
+    <main class="page">
+      <article class="sheet message">
+        <h1 tabindex="-1">This page doesn't exist.</h1>
+        <p>The address may be mistyped, or the page has moved.</p>
+        <p><a href="/">Back to the start</a></p>
+      </article>
+    </main>
+  </template>
+</body>
+</html>

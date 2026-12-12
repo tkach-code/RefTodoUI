@@ -1,0 +1,629 @@
+openapi: 3.1.0
+info:
+  title: Todo API
+  version: 1.0.0
+  summary: One Todo REST API, implemented identically by four backends behind a Kong gateway.
+  description: |
+    This hand-written document is the **contract**: the single source of truth that the dotnet,
+    node, rust and go backends all implement exactly (see ADR-0001). A consumer must not be able
+    to tell which backend answered, except through the `X-Backend` response header.
+
+    ## Formats every backend must produce exactly
+    - JSON field names are camelCase. Optional fields that are empty are sent as explicit `null`, never left out.
+    - Timestamps: UTC, exactly 3 decimal places for milliseconds, `Z` suffix: `2026-11-30T12:00:00.000Z`.
+    - `dueDate`: date only, `YYYY-MM-DD`.
+    - Lengths count **Unicode code points** (as JSON Schema `maxLength` does), not UTF-16 code units.
+    - Success bodies: `Content-Type: application/json; charset=utf-8`. Error bodies: `Content-Type: application/problem+json`.
+
+    ## Errors (RFC 9457 Problem Details)
+    Every error body is a Problem Details object. `type` URIs start with `https://todo.example/problems/`.
+    `instance` is the request path without the query string. 400 and 422 responses add `errors`:
+    an object that maps each field or parameter name to a list holding one message, with keys in
+    alphabetical order.
+
+    | Status | type | title | detail |
+    | --- | --- | --- | --- |
+    | 400 | `bad-request` | Bad Request | `The request is malformed.` / `The request body is not valid JSON.` / `The request body must be a JSON object.` |
+    | 401 | `unauthorized` (gateway) | Unauthorized | `A valid API key is required.` |
+    | 404 | `not-found` | Not Found | `Todo item '{id}' was not found.` / `The requested resource was not found.` |
+    | 405 | `method-not-allowed` | Method Not Allowed | `The method is not allowed for this resource.` |
+    | 415 | `unsupported-media-type` | Unsupported Media Type | `The content type is not supported.` |
+    | 422 | `validation` | Validation Failed | `One or more fields are invalid.` |
+    | 429 | `rate-limited` (gateway) | Too Many Requests | `The rate limit has been exceeded.` |
+    | 500 | `internal` | Internal Server Error | `An unexpected error occurred.` |
+    | 502/503 | `service-unavailable` (gateway) | Service Unavailable | `No backend is available to handle the request.` |
+
+    **400 vs 422 vs 415:** 400 when the request can't be parsed or read (body isn't valid JSON or isn't
+    a JSON object, path `id` isn't a UUID, `page`/`pageSize` invalid). 422 when the body parsed as an object
+    but its values break the rules, including a wrong JSON type, an unknown field or a read-only field.
+    415 when POST/PUT/PATCH has an unsupported or missing `Content-Type`. POST/PUT accept only
+    `application/json`; PATCH also accepts `application/merge-patch+json`. Parameters such as
+    `; charset=utf-8` are allowed. An empty body with a JSON content type is a 400 (not valid JSON).
+
+    **Order of checks:** the first failing check decides the response.
+    1. Query parameters (list) / path `id` format: 400
+    2. `Content-Type`: 415
+    3. Body parses as a JSON object: 400
+    4. Body rules: 422
+    5. The todo item exists: 404
+
+    **Ids:** only the canonical `8-4-4-4-12` hex form is valid (hex digits case-insensitive). Ids in
+    responses (`id`, `Location`, a 404 `detail`) use canonical lowercase; `instance` is the path as requested.
+
+    **405** responses carry `Allow` with the route's methods, uppercase, alphabetical, separated by
+    `, `: `GET, POST` on `/api/v1/todos`, `DELETE, GET, PATCH, PUT` on `/api/v1/todos/{id}`.
+
+    `errors` keys are sorted by Unicode code point (not UTF-16 code unit), e.g. `Zeta` before `description`.
+
+    A trailing slash is a different, unknown route (404). JSON string escaping is not part of the
+    contract (`"😀"` and `"😀"` are equal); HEAD and OPTIONS are not part of it either.
+    All failing fields are reported together.
+
+    ## Validation messages (exact strings, first failing rule per field)
+    | Field | Messages, in check order |
+    | --- | --- |
+    | `title` | `is required` (POST/PUT) · `must not be null` · `must be a string` · `must not be empty` · `must be at most 200 characters` |
+    | `description` | `must be a string` · `must be at most 2000 characters` |
+    | `priority` | `must not be null` · `must be one of: low, medium, high` |
+    | `isCompleted` | `must not be null` · `must be a boolean` |
+    | `dueDate` | `must be a valid date in YYYY-MM-DD format` |
+    | unknown field | `is not a recognized field` |
+    | `id`, `createdAt`, `updatedAt` | `is read-only` |
+    | path `id` (400) | `must be a valid UUID` |
+    | `page` (400) | `must be an integer greater than or equal to 1` |
+    | `pageSize` (400) | `must be an integer between 1 and 100` |
+
+    `title` is trimmed (Unicode `White_Space`) before it is checked and saved. `description` is stored as given.
+
+    ## Headers on every response, errors included
+    - `X-Backend`: `dotnet`, `node`, `rust` or `go`.
+    - `X-Request-Id`: echoes the request's `X-Request-Id`, or a newly generated UUID when absent.
+
+    ## Authentication
+    Only the gateway checks the API key (`X-API-Key`) on `/api/v1/*`. Backends called directly
+    (ports 5001-5004) are not authenticated.
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: http://localhost:8000
+    description: Kong gateway (the only entry point for consumers)
+  - url: http://localhost:5001
+    description: dotnet backend, direct (no API key)
+  - url: http://localhost:5002
+    description: node backend, direct (no API key)
+  - url: http://localhost:5003
+    description: rust backend, direct (no API key)
+  - url: http://localhost:5004
+    description: go backend, direct (no API key)
+
+security:
+  - ApiKey: []
+
+tags:
+  - name: Todo items
+    description: Manage todo items.
+  - name: Operations
+    description: Health and API description endpoints. No API key needed.
+
+paths:
+  /api/v1/todos:
+    get:
+      tags: [Todo items]
+      operationId: listTodoItems
+      summary: List todo items, one page at a time
+      description: Ordered by `createdAt` descending, then `id` descending. A `page` past the last page returns an empty `items` array. Unknown query parameters are ignored.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: One page of todo items.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+            X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodoItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      tags: [Todo items]
+      operationId: createTodoItem
+      summary: Create a todo item
+      description: The backend generates the `id` (UUIDv7), `createdAt` and `updatedAt`. Fields left out take their defaults.
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TodoItemWrite" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Location:
+              description: Relative path of the new todo item, e.g. `/api/v1/todos/{id}`.
+              schema: { type: string }
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+            X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodoItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/todos/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TodoItemId"
+      - $ref: "#/components/parameters/RequestId"
+    get:
+      tags: [Todo items]
+      operationId: getTodoItem
+      summary: Get one todo item
+      responses:
+        "200":
+          description: The todo item.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+            X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodoItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    put:
+      tags: [Todo items]
+      operationId: replaceTodoItem
+      summary: Replace a todo item
+      description: |
+        Strict full replace. Fields left out are reset to their defaults: `description` and `dueDate`
+        become `null`, `priority` becomes `medium`, `isCompleted` becomes `false`. An unknown id is a 404;
+        PUT never creates.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TodoItemWrite" }
+      responses:
+        "200":
+          description: The replaced todo item.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+            X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodoItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    patch:
+      tags: [Todo items]
+      operationId: patchTodoItem
+      summary: Partially update a todo item (JSON Merge Patch)
+      description: |
+        JSON Merge Patch (RFC 7396). A field left out stays unchanged. A field present with a value is
+        set to it. `null` clears `description` or `dueDate`; `null` on `title`, `priority` or `isCompleted`
+        is a 422. An empty object `{}` is valid: it changes no field, but still updates `updatedAt` and
+        returns 200 with the todo item. `application/merge-patch+json` and `application/json` are both
+        accepted, with the same meaning.
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/TodoItemPatch" }
+          application/json:
+            schema: { $ref: "#/components/schemas/TodoItemPatch" }
+      responses:
+        "200":
+          description: The updated todo item.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+            X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodoItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    delete:
+      tags: [Todo items]
+      operationId: deleteTodoItem
+      summary: Delete a todo item
+      responses:
+        "204":
+          description: Deleted. No body.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+            X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /health:
+    get:
+      tags: [Operations]
+      operationId: getHealth
+      summary: Backend health, including the database connection
+      description: Served by each backend directly. Kong uses it for health checks; it is not routed through the gateway.
+      security: []
+      servers:
+        - url: http://localhost:5001
+        - url: http://localhost:5002
+        - url: http://localhost:5003
+        - url: http://localhost:5004
+      responses:
+        "200":
+          description: The backend and its database connection are healthy.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+              example: { status: ok }
+        "503":
+          description: The database can't be reached.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+              example: { status: unavailable }
+
+  /openapi.json:
+    get:
+      tags: [Operations]
+      operationId: getOpenApiDocument
+      summary: The backend's own generated OpenAPI document
+      description: |
+        Generated by each backend's framework, so it may differ in minor ways from this contract.
+        Through the gateway it is reached at `/openapi/{backend}.json`.
+      security: []
+      servers:
+        - url: http://localhost:5001
+        - url: http://localhost:5002
+        - url: http://localhost:5003
+        - url: http://localhost:5004
+      responses:
+        "200":
+          description: An OpenAPI document.
+          headers:
+            X-Backend: { $ref: "#/components/headers/X-Backend" }
+          content:
+            application/json:
+              schema: { type: object }
+
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Checked only by the gateway. The demo key is `demo-api-key`.
+
+  parameters:
+    TodoItemId:
+      name: id
+      in: path
+      required: true
+      description: The todo item's id. A value that isn't a UUID is a 400.
+      schema: { type: string, format: uuid }
+      example: 01a0f67a-3800-7287-b4be-8dc448864fa5
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number. Invalid or less than 1 is a 400.
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      description: Items per page. Invalid or outside 1-100 is a 400.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Correlation id. Echoed back in the response; generated when absent.
+      schema: { type: string }
+
+  headers:
+    X-Backend:
+      description: Which backend produced the response.
+      schema:
+        type: string
+        enum: [dotnet, node, rust, go]
+    X-Request-Id:
+      description: The request's correlation id.
+      schema: { type: string }
+
+  schemas:
+    Priority:
+      type: string
+      enum: [low, medium, high]
+      description: How urgent a todo item is.
+
+    Timestamp:
+      type: string
+      format: date-time
+      pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
+      description: UTC, exactly 3 decimal places for milliseconds, `Z` suffix.
+      examples: ["2026-11-30T12:00:00.000Z"]
+
+    TodoItem:
+      type: object
+      description: A todo item as returned by the API. Every field is always present.
+      required: [id, title, description, priority, isCompleted, dueDate, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: UUIDv7 generated by the backend. }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, "null"], maxLength: 2000 }
+        priority: { $ref: "#/components/schemas/Priority" }
+        isCompleted: { type: boolean }
+        dueDate: { type: [string, "null"], format: date }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+      example:
+        id: 01a0f67a-3800-7287-b4be-8dc448864fa5
+        title: Buy groceries
+        description: Milk, eggs, bread, coffee and some fruit.
+        priority: low
+        isCompleted: true
+        dueDate: "2026-10-04"
+        createdAt: "2026-10-01T08:00:00.000Z"
+        updatedAt: "2026-10-02T10:00:00.000Z"
+
+    TodoItemWrite:
+      type: object
+      description: Body for POST (create) and PUT (replace). Unknown and read-only fields are rejected with 422.
+      required: [title]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Trimmed before checking and saving; must not be empty afterwards.
+        description: { type: [string, "null"], maxLength: 2000, default: null }
+        priority: { $ref: "#/components/schemas/Priority", default: medium }
+        isCompleted: { type: boolean, default: false }
+        dueDate: { type: [string, "null"], format: date, default: null }
+      example:
+        title: Water the plants
+        description: Especially the ficus in the living room.
+        priority: high
+        dueDate: "2026-12-05"
+
+    TodoItemPatch:
+      type: object
+      description: JSON Merge Patch body. Every field is optional; `null` clears `description` and `dueDate` only.
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, "null"], maxLength: 2000 }
+        priority: { $ref: "#/components/schemas/Priority" }
+        isCompleted: { type: boolean }
+        dueDate: { type: [string, "null"], format: date }
+      example:
+        isCompleted: true
+        dueDate: null
+
+    TodoItemPage:
+      type: object
+      required: [items, page, pageSize, totalItems, totalPages]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TodoItem" }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        totalItems: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0, description: "ceil(totalItems / pageSize); 0 when there are no items." }
+
+    ProblemDetails:
+      type: object
+      description: RFC 9457 Problem Details.
+      required: [type, title, status, detail, instance]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, description: The request path without the query string. }
+
+    ValidationProblemDetails:
+      description: Problem Details with field errors. Keys in alphabetical order, one message per field.
+      allOf:
+        - $ref: "#/components/schemas/ProblemDetails"
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: object
+              additionalProperties:
+                type: array
+                minItems: 1
+                maxItems: 1
+                items: { type: string }
+
+    Health:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [ok, unavailable] }
+
+  responses:
+    BadRequest:
+      description: The request can't be parsed or read.
+      headers:
+        X-Backend: { $ref: "#/components/headers/X-Backend" }
+        X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ValidationProblemDetails" }
+          examples:
+            invalidId:
+              summary: Path id is not a UUID
+              value:
+                type: https://todo.example/problems/bad-request
+                title: Bad Request
+                status: 400
+                detail: The request is malformed.
+                instance: /api/v1/todos/not-a-uuid
+                errors: { id: [must be a valid UUID] }
+            invalidPaging:
+              summary: Invalid pagination parameters
+              value:
+                type: https://todo.example/problems/bad-request
+                title: Bad Request
+                status: 400
+                detail: The request is malformed.
+                instance: /api/v1/todos
+                errors:
+                  page: [must be an integer greater than or equal to 1]
+                  pageSize: [must be an integer between 1 and 100]
+            invalidJson:
+              summary: Body is not valid JSON
+              value:
+                type: https://todo.example/problems/bad-request
+                title: Bad Request
+                status: 400
+                detail: The request body is not valid JSON.
+                instance: /api/v1/todos
+                errors: {}
+
+    Unauthorized:
+      description: Missing or wrong API key. Produced only by the gateway.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProblemDetails" }
+          example:
+            type: https://todo.example/problems/unauthorized
+            title: Unauthorized
+            status: 401
+            detail: A valid API key is required.
+            instance: /api/v1/todos
+
+    NotFound:
+      description: No todo item with this id.
+      headers:
+        X-Backend: { $ref: "#/components/headers/X-Backend" }
+        X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProblemDetails" }
+          example:
+            type: https://todo.example/problems/not-found
+            title: Not Found
+            status: 404
+            detail: Todo item '01a0f67a-3800-7287-b4be-000000000000' was not found.
+            instance: /api/v1/todos/01a0f67a-3800-7287-b4be-000000000000
+
+    UnsupportedMediaType:
+      description: The `Content-Type` is missing or not supported.
+      headers:
+        X-Backend: { $ref: "#/components/headers/X-Backend" }
+        X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProblemDetails" }
+          example:
+            type: https://todo.example/problems/unsupported-media-type
+            title: Unsupported Media Type
+            status: 415
+            detail: The content type is not supported.
+            instance: /api/v1/todos
+
+    ValidationFailed:
+      description: The body parsed, but its values break the rules.
+      headers:
+        X-Backend: { $ref: "#/components/headers/X-Backend" }
+        X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ValidationProblemDetails" }
+          example:
+            type: https://todo.example/problems/validation
+            title: Validation Failed
+            status: 422
+            detail: One or more fields are invalid.
+            instance: /api/v1/todos
+            errors:
+              done: [is not a recognized field]
+              priority: ["must be one of: low, medium, high"]
+              title: [must not be empty]
+
+    TooManyRequests:
+      description: Rate limit exceeded. Produced only by the gateway; carries `Retry-After` and `RateLimit-*` headers.
+      headers:
+        Retry-After:
+          description: Seconds until requests are accepted again.
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProblemDetails" }
+          example:
+            type: https://todo.example/problems/rate-limited
+            title: Too Many Requests
+            status: 429
+            detail: The rate limit has been exceeded.
+            instance: /api/v1/todos
+
+    InternalError:
+      description: Unexpected server error.
+      headers:
+        X-Backend: { $ref: "#/components/headers/X-Backend" }
+        X-Request-Id: { $ref: "#/components/headers/X-Request-Id" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProblemDetails" }
+          example:
+            type: https://todo.example/problems/internal
+            title: Internal Server Error
+            status: 500
+            detail: An unexpected error occurred.
+            instance: /api/v1/todos
+
+    ServiceUnavailable:
+      description: No healthy backend. Produced only by the gateway (502 or 503).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProblemDetails" }
+          example:
+            type: https://todo.example/problems/service-unavailable
+            title: Service Unavailable
+            status: 503
+            detail: No backend is available to handle the request.
+            instance: /api/v1/todos

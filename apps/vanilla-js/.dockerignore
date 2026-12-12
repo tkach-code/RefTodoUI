@@ -1,0 +1,13 @@
+node_modules
+test
+test-results
+playwright-report
+.env
+.env.example
+dev-server.js
+package.json
+package-lock.json
+Dockerfile
+.dockerignore
+compose.yaml
+*.md

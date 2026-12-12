@@ -1,0 +1,6 @@
+name: todo
+
+include:
+  - path: bff/compose.yaml
+  - path: apps/vanilla-js/compose.yaml
+  - path: apps/leptos/compose.yaml

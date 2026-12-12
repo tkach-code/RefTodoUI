@@ -1,0 +1,14 @@
+target
+dist
+node_modules
+test
+test-results
+playwright-report
+.env
+package.json
+package-lock.json
+playwright.config.mjs
+Dockerfile
+.dockerignore
+compose.yaml
+*.md
