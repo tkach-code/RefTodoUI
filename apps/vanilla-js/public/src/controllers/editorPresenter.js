@@ -1,5 +1,3 @@
-// @ts-check
-
 import { ITEM_MISSING, errorMessage, requestIdText } from './messages.js';
 
 const FIELD_LABELS = { title: 'Title', description: 'Description', priority: 'Priority', isCompleted: 'Completion', dueDate: 'Due date' };

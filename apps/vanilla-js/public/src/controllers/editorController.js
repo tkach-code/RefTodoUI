@@ -1,5 +1,3 @@
-// @ts-check
-
 import { notebookHref } from './routes.js';
 import { presentEditor } from './editorPresenter.js';
 

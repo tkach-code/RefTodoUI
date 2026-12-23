@@ -1,5 +1,3 @@
-// @ts-check
-
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';

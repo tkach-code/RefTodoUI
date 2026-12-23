@@ -1,5 +1,3 @@
-// @ts-check
-
 import { matchRoute } from './routes.js';
 
 export class Router extends EventTarget {

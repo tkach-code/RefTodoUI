@@ -1,5 +1,3 @@
-// @ts-check
-
 export class ApiError extends Error {
 
   constructor({ status, detail = null, fieldErrors = {}, retryAfter = null, requestId }) {

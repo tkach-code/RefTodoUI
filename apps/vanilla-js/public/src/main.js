@@ -1,5 +1,3 @@
-// @ts-check
-
 import { readAppConfig } from './appConfig.js';
 import { BffClient } from './api/bffClient.js';
 import { AppController } from './controllers/appController.js';

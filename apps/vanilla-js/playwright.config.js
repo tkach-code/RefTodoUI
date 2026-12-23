@@ -1,5 +1,3 @@
-// @ts-check
-
 import { defineConfig, devices } from '@playwright/test';
 
 const APP_PORT = 8091;

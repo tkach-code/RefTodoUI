@@ -1,5 +1,3 @@
-// @ts-check
-
 export function errorMessage(error) {
   switch (error.kind) {
     case 'validation':

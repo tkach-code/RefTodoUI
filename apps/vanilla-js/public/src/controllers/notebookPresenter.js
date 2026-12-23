@@ -1,5 +1,3 @@
-// @ts-check
-
 import { dueLabel } from '../domain/todoItem.js';
 import { formatDueDate } from '../domain/dates.js';
 import { errorMessage, requestIdText } from './messages.js';

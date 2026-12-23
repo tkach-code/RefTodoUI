@@ -1,5 +1,3 @@
-// @ts-check
-
 import { cloneTemplate, part } from './template.js';
 
 const FIELDS = (['title', 'description', 'priority', 'dueDate', 'isCompleted']);

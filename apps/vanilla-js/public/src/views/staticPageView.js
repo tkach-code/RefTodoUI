@@ -1,5 +1,3 @@
-// @ts-check
-
 import { cloneTemplate, part } from './template.js';
 
 export class StaticPageView {

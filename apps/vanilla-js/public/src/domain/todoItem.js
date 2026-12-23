@@ -1,5 +1,3 @@
-// @ts-check
-
 export const PRIORITIES = Object.freeze(['low', 'medium', 'high']);
 
 export const DEFAULT_PRIORITY = ('medium');

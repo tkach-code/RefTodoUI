@@ -1,5 +1,3 @@
-// @ts-check
-
 import { blankDraft, draftFromItem, draftToCreate, draftToPatch, isDirty, validateDraft } from '../domain/draft.js';
 
 export class EditorModel extends EventTarget {

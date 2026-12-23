@@ -1,5 +1,3 @@
-// @ts-check
-
 export const PAGE_SIZE = 20;
 
 export class TodoStore extends EventTarget {

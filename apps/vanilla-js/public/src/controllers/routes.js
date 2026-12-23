@@ -1,5 +1,3 @@
-// @ts-check
-
 export const VIEWS = Object.freeze(['all', 'today', 'upcoming', 'completed']);
 
 export const SHOWS = Object.freeze(['all', 'todo', 'finished']);

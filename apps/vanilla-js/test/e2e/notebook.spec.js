@@ -1,5 +1,3 @@
-// @ts-check
-
 import { test, expect } from '@playwright/test';
 import { sampleItems } from './stub-bff.js';
 import { STUB_PORT } from '../../playwright.config.js';

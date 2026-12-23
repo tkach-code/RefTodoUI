@@ -1,5 +1,3 @@
-// @ts-check
-
 const DEFAULT_BFF_URL = 'http://localhost:3000';
 
 export function readAppConfig(raw) {

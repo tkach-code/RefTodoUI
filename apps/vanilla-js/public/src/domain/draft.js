@@ -1,5 +1,3 @@
-// @ts-check
-
 import { isValidDate } from './dates.js';
 import {
   DEFAULT_PRIORITY,

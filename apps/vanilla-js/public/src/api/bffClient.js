@@ -1,5 +1,3 @@
-// @ts-check
-
 import { ApiError, parseRetryAfter } from './apiError.js';
 
 export class BffClient extends EventTarget {

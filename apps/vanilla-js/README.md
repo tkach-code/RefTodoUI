@@ -1,3 +1,5 @@
+# Vanilla JS demo
+
 ```sh
 cp .env.example .env
 npm run dev

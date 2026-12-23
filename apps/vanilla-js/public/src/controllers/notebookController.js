@@ -1,5 +1,3 @@
-// @ts-check
-
 import { PAGE_SIZE } from '../models/todoStore.js';
 import { matchRoute, notebookHref } from './routes.js';
 import { presentNotebook } from './notebookPresenter.js';

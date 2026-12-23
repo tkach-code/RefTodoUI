@@ -1,8 +1,6 @@
+# Design artifacts
+
+## Specifications
+
 - [openapi.yaml](openapi.yaml)
 - [bff/openapi.yaml](bff/openapi.yaml)
-- https://www.muji.com/
-- https://www.1101.com/store/techo/en/
-- https://sankoudesign.com/
-- https://lucide.dev/
-- https://fonts.google.com/noto/specimen/Noto+Sans+JP
-- https://fonts.google.com/specimen/Zen+Maru+Gothic

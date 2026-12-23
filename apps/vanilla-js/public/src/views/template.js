@@ -1,5 +1,3 @@
-// @ts-check
-
 export function cloneTemplate(id) {
   const template = document.getElementById(id);
   if (!(template instanceof HTMLTemplateElement)) throw new Error(`Missing <template id="${id}">`);
